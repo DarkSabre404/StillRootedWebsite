@@ -180,7 +180,7 @@ function buildIcsContent(event, times) {
         'PRODID:-//Asvattha//Community Events//EN',
         'CALSCALE:GREGORIAN',
         'BEGIN:VEVENT',
-        `UID:${eventId}@YOUR-DOMAIN.example`,
+        `UID:${eventId}@stillrooted.pages.dev`,
         `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')}`,
         `SUMMARY:${escapeIcsText(event.title || 'Untitled event')}`,
         `DESCRIPTION:${escapeIcsText(event.description || '')}`
