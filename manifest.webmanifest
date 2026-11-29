@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "Asvattha - Still Rooted",
+  "short_name": "Asvattha",
+  "description": "A community platform connecting seniors and younger generations through mentorship, skill sharing, and workshops.",
+  "lang": "en-IN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F7F5EF",
+  "theme_color": "#243D32",
+  "icons": [
+    {
+      "src": "/images/pwa-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/images/pwa-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

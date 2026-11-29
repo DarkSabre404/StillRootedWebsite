@@ -8,6 +8,21 @@ function safeUrl(url) {
     return /^(https?:\/\/|data:image\/)/i.test(u) ? escapeHTML(u) : '';
 }
 
+// Register the app shell only on secure origins; local development is supported on localhost.
+(function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)
+        || (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1')) {
+        return;
+    }
+
+    window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/js/service-worker.js', { scope: '/' })
+            .catch(function (error) {
+                console.error('Asvattha offline support could not be started:', error);
+            });
+    });
+})();
+
 // EmailJS Contact Form Handling
 const contactForm = document.getElementById('contactForm');
 if (contactForm) {

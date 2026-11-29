@@ -47,6 +47,10 @@ An interactive, multi-page web application built as a community school project t
 - **EmailJS Integration:** Fully configured contact form enabling users to send inquiries directly to the project team with automated success and/or error status feedback.
 - **Responsive Navigation:** Mobile-optimized drop-down navigation bar with smooth toggle animations and preserved Google Translate language preferences.
 
+### 7. Installable Website & Offline Support
+- **Progressive Web App:** The site includes a web app manifest, Android-sized icons, and a service worker, so supported browsers can install it from the browser menu. On iOS, use Safari's **Share > Add to Home Screen**. `_headers` grants the worker in `js/` permission to control the site-wide `/` scope.
+- **Offline Behavior:** The service worker caches the app shell and previously visited public pages, with an offline fallback page. Sign-in, forms, live Firestore data, and API requests are not cached or queued; they require a connection. Changes to static files are picked up when the service worker updates.
+
 ---
 
 ## Tech Stack
@@ -84,7 +88,9 @@ StillRootedWebsite/
 ├── images/
 │   ├── apple-touch-icon.png
 │   ├── favicon.svg
-│   └── og-image.jpg
+│   ├── og-image.jpg
+│   ├── pwa-icon-192.png
+│   └── pwa-icon-512.png
 ├── js/
 │   ├── admin-content.js
 │   ├── chatbot.js
@@ -92,11 +98,15 @@ StillRootedWebsite/
 │   ├── firebase-config.js
 │   ├── form-submissions.js
 │   ├── media-uploads.js
+│   ├── service-worker.js
 │   └── main.js
 ├── resources/
 ├── .assetsignore
+├── _headers
 ├── firebase.json
 ├── firestore.rules
+├── manifest.webmanifest
+├── offline.html
 ├── robots.txt
 ├── sitemap.xml
 ├── 404.html
