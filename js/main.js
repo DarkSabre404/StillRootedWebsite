@@ -23,10 +23,9 @@ function safeUrl(url) {
     });
 })();
 
-// Offer installation on the third mobile browser session and every third session after that.
+// Offer installation on every third mobile page visit.
 (function initializeInstallPrompt() {
     const visitKey = 'asvatthaInstallVisits';
-    const countedSessionKey = 'asvatthaInstallVisitCounted';
     const installedKey = 'asvatthaPwaInstalled';
     const standalone = window.matchMedia('(display-mode: standalone)').matches
         || navigator.standalone === true;
@@ -71,10 +70,6 @@ function safeUrl(url) {
             isInstalled = true;
             return;
         }
-        if (sessionStorage.getItem(countedSessionKey) === 'true') {
-            return;
-        }
-        sessionStorage.setItem(countedSessionKey, 'true');
         const previousVisits = Number(localStorage.getItem(visitKey) || 0);
         visits = Number.isSafeInteger(previousVisits) && previousVisits >= 0
             ? previousVisits + 1

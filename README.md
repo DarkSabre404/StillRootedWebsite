@@ -49,7 +49,7 @@ An interactive, multi-page web application built as a community school project t
 
 ### 7. Installable Website & Offline Support
 - **Progressive Web App:** The site includes a web app manifest, Android-sized icons, and a service worker, so supported browsers can install it from the browser menu. On iOS, use Safari's **Share > Add to Home Screen**. `_headers` grants the worker in `js/` permission to control the site-wide `/` scope.
-- **Install Reminder:** On phones, a dismissible prompt appears on the third browser-tab session and every third session after that. Supported browsers open their native install prompt; other mobile browsers show installation steps. The reminder stops after installation is detected or confirmed.
+- **Install Reminder:** On phones, a dismissible prompt appears on the third page visit and every third visit after that. Supported browsers open their native install prompt; other mobile browsers show installation steps. The reminder stops after installation is detected or confirmed.
 - **Offline Behavior:** The service worker caches the app shell and previously visited public pages, with an offline fallback page. Sign-in, forms, live Firestore data, and API requests are not cached or queued; they require a connection. Changes to static files are picked up when the service worker updates.
 
 ---
