@@ -23,6 +23,156 @@ function safeUrl(url) {
     });
 })();
 
+// Offer installation on the third mobile browser session and every third session after that.
+(function initializeInstallPrompt() {
+    const visitKey = 'asvatthaInstallVisits';
+    const countedSessionKey = 'asvatthaInstallVisitCounted';
+    const installedKey = 'asvatthaPwaInstalled';
+    const standalone = window.matchMedia('(display-mode: standalone)').matches
+        || navigator.standalone === true;
+    const phone = Boolean(navigator.userAgentData && navigator.userAgentData.mobile)
+        || /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(navigator.userAgent)
+        || window.matchMedia('(max-width: 767px) and (pointer: coarse)').matches;
+    let deferredPrompt = null;
+    let dialog = null;
+    let isInstalled = false;
+    let instructionMode = false;
+    let returnFocus = null;
+
+    function markInstalled() {
+        isInstalled = true;
+        try {
+            localStorage.setItem(installedKey, 'true');
+        } catch (error) {
+            console.warn('Asvattha could not save the installed-app state:', error);
+        }
+        closePrompt();
+    }
+
+    window.addEventListener('appinstalled', markInstalled);
+    window.addEventListener('storage', function (event) {
+        if (event.key === installedKey && event.newValue === 'true') markInstalled();
+    });
+    if (standalone) {
+        markInstalled();
+        return;
+    }
+    if (!phone) return;
+
+    window.addEventListener('beforeinstallprompt', function (event) {
+        event.preventDefault();
+        deferredPrompt = event;
+        updatePrompt();
+    });
+
+    let visits;
+    try {
+        if (localStorage.getItem(installedKey) === 'true') {
+            isInstalled = true;
+            return;
+        }
+        if (sessionStorage.getItem(countedSessionKey) === 'true') {
+            return;
+        }
+        sessionStorage.setItem(countedSessionKey, 'true');
+        const previousVisits = Number(localStorage.getItem(visitKey) || 0);
+        visits = Number.isSafeInteger(previousVisits) && previousVisits >= 0
+            ? previousVisits + 1
+            : 1;
+        localStorage.setItem(visitKey, String(visits));
+    } catch (error) {
+        console.warn('Asvattha could not track install prompt visits:', error);
+        return;
+    }
+
+    if (visits % 3 !== 0) return;
+
+    dialog = document.createElement('dialog');
+    dialog.className = 'pwa-install-dialog';
+    dialog.setAttribute('aria-labelledby', 'pwaInstallTitle');
+    dialog.innerHTML = [
+        '<div class="pwa-install-dialog__content">',
+        '<h2 id="pwaInstallTitle">Install Asvattha</h2>',
+        '<p id="pwaInstallDescription">Add Asvattha to your home screen for quick access.</p>',
+        '<div class="pwa-install-dialog__actions">',
+        '<button type="button" class="pwa-install-dialog__primary" data-install-action>Install</button>',
+        '<button type="button" class="pwa-install-dialog__secondary" data-dismiss-action>Not now</button>',
+        '</div>',
+        '</div>'
+    ].join('');
+    document.body.appendChild(dialog);
+
+    const description = dialog.querySelector('#pwaInstallDescription');
+    const installButton = dialog.querySelector('[data-install-action]');
+    const dismissButton = dialog.querySelector('[data-dismiss-action]');
+
+    function updatePrompt() {
+        if (!dialog || !dialog.isConnected) return;
+        if (instructionMode) {
+            installButton.textContent = "I've added it";
+            description.textContent = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+                ? 'In Safari, tap Share, then choose Add to Home Screen. When finished, tap “I’ve added it”.'
+                : 'Open your browser menu and choose Install app or Add to Home screen. When finished, tap “I’ve added it”.';
+        } else {
+            installButton.textContent = 'Install';
+            description.textContent = 'Add Asvattha to your home screen for quick access.';
+        }
+    }
+
+    function closePrompt() {
+        if (!dialog || !dialog.isConnected) return;
+        if (typeof dialog.close === 'function' && dialog.open) {
+            dialog.close();
+        } else {
+            dialog.removeAttribute('open');
+        }
+        if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+    }
+
+    installButton.addEventListener('click', async function () {
+        if (deferredPrompt) {
+            const installEvent = deferredPrompt;
+            deferredPrompt = null;
+            try {
+                await installEvent.prompt();
+                const choice = await installEvent.userChoice;
+                if (choice.outcome === 'accepted') {
+                    markInstalled();
+                } else {
+                    closePrompt();
+                }
+            } catch (error) {
+                console.error('Asvattha could not open the browser install prompt:', error);
+                instructionMode = true;
+                updatePrompt();
+            }
+            return;
+        }
+
+        if (instructionMode) {
+            markInstalled();
+            return;
+        }
+        instructionMode = true;
+        updatePrompt();
+    });
+    dismissButton.addEventListener('click', closePrompt);
+    dialog.addEventListener('cancel', function () {
+        if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+    });
+
+    window.setTimeout(function () {
+        if (isInstalled || !dialog.isConnected) return;
+        returnFocus = document.activeElement;
+        if (typeof dialog.showModal === 'function') {
+            dialog.showModal();
+        } else {
+            dialog.setAttribute('open', '');
+        }
+        installButton.focus();
+    }, 500);
+})();
+
 // EmailJS Contact Form Handling
 const contactForm = document.getElementById('contactForm');
 if (contactForm) {
