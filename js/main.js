@@ -24,9 +24,15 @@ function safeUrl(url) {
 })();
 
 // Offer installation on every third mobile page visit.
+// If the app was installed and later uninstalled, offer it on every second visit instead.
 (function initializeInstallPrompt() {
     const visitKey = 'asvatthaInstallVisits';
     const installedKey = 'asvatthaPwaInstalled';
+    const uninstalledKey = 'asvatthaPwaUninstalled';
+    // Set once getInstalledRelatedApps() has returned a result on this device, proving the API works
+    const verifiedKey = 'asvatthaRelatedAppsVerified';
+    const DEFAULT_INTERVAL = 3;
+    const REINSTALL_INTERVAL = 2;
     const standalone = window.matchMedia('(display-mode: standalone)').matches
         || navigator.standalone === true;
     const phone = Boolean(navigator.userAgentData && navigator.userAgentData.mobile)
@@ -34,72 +40,54 @@ function safeUrl(url) {
         || window.matchMedia('(max-width: 767px) and (pointer: coarse)').matches;
     let deferredPrompt = null;
     let dialog = null;
+    let description = null;
+    let installButton = null;
+    let dismissButton = null;
     let isInstalled = false;
     let instructionMode = false;
     let returnFocus = null;
+    let flowStarted = false;
 
     function markInstalled() {
         isInstalled = true;
         try {
             localStorage.setItem(installedKey, 'true');
+            // A fresh install clears any earlier "uninstalled" state
+            localStorage.removeItem(uninstalledKey);
+            localStorage.setItem(visitKey, '0');
         } catch (error) {
             console.warn('Asvattha could not save the installed-app state:', error);
         }
         closePrompt();
     }
 
-    window.addEventListener('appinstalled', markInstalled);
-    window.addEventListener('storage', function (event) {
-        if (event.key === installedKey && event.newValue === 'true') markInstalled();
-    });
-    if (standalone) {
-        markInstalled();
-        return;
-    }
-    if (!phone) return;
-
-    window.addEventListener('beforeinstallprompt', function (event) {
-        event.preventDefault();
-        deferredPrompt = event;
-        updatePrompt();
-    });
-
-    let visits;
-    try {
-        if (localStorage.getItem(installedKey) === 'true') {
-            isInstalled = true;
-            return;
+    // The app was installed before but the browser says it is no longer installed.
+    // startCount is the visit count to store: 0 if this visit has not been counted yet
+    // (it will be counted as visit 1), or 1 if it has already been counted.
+    function markUninstalled(startCount) {
+        isInstalled = false;
+        try {
+            localStorage.removeItem(installedKey);
+            localStorage.setItem(uninstalledKey, 'true');
+            localStorage.setItem(visitKey, String(startCount));
+        } catch (error) {
+            console.warn('Asvattha could not save the uninstalled-app state:', error);
         }
-        const previousVisits = Number(localStorage.getItem(visitKey) || 0);
-        visits = Number.isSafeInteger(previousVisits) && previousVisits >= 0
-            ? previousVisits + 1
-            : 1;
-        localStorage.setItem(visitKey, String(visits));
-    } catch (error) {
-        console.warn('Asvattha could not track install prompt visits:', error);
-        return;
     }
 
-    if (visits % 3 !== 0) return;
-
-    dialog = document.createElement('dialog');
-    dialog.className = 'pwa-install-dialog';
-    dialog.setAttribute('aria-labelledby', 'pwaInstallTitle');
-    dialog.innerHTML = [
-        '<div class="pwa-install-dialog__content">',
-        '<h2 id="pwaInstallTitle">Install Asvattha</h2>',
-        '<p id="pwaInstallDescription">Add Asvattha to your home screen for quick access.</p>',
-        '<div class="pwa-install-dialog__actions">',
-        '<button type="button" class="pwa-install-dialog__primary" data-install-action>Install</button>',
-        '<button type="button" class="pwa-install-dialog__secondary" data-dismiss-action>Not now</button>',
-        '</div>',
-        '</div>'
-    ].join('');
-    document.body.appendChild(dialog);
-
-    const description = dialog.querySelector('#pwaInstallDescription');
-    const installButton = dialog.querySelector('[data-install-action]');
-    const dismissButton = dialog.querySelector('[data-dismiss-action]');
+    // Resolves true (installed), false (not installed) or null (unsupported / unknown).
+    function checkInstalledRelatedApps() {
+        if (typeof navigator.getInstalledRelatedApps !== 'function') {
+            return Promise.resolve(null);
+        }
+        const lookup = navigator.getInstalledRelatedApps()
+            .then(function (apps) { return Array.isArray(apps) ? apps.length > 0 : null; })
+            .catch(function () { return null; });
+        const timeout = new Promise(function (resolve) {
+            window.setTimeout(function () { resolve(null); }, 1500);
+        });
+        return Promise.race([lookup, timeout]);
+    }
 
     function updatePrompt() {
         if (!dialog || !dialog.isConnected) return;
@@ -124,48 +112,145 @@ function safeUrl(url) {
         if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
     }
 
-    installButton.addEventListener('click', async function () {
-        if (deferredPrompt) {
-            const installEvent = deferredPrompt;
-            deferredPrompt = null;
-            try {
-                await installEvent.prompt();
-                const choice = await installEvent.userChoice;
-                if (choice.outcome === 'accepted') {
-                    markInstalled();
-                } else {
-                    closePrompt();
-                }
-            } catch (error) {
-                console.error('Asvattha could not open the browser install prompt:', error);
-                instructionMode = true;
-                updatePrompt();
+    function startPromptFlow() {
+        flowStarted = true;
+
+        let visits;
+        let interval = DEFAULT_INTERVAL;
+        try {
+            if (localStorage.getItem(installedKey) === 'true') {
+                isInstalled = true;
+                return;
             }
+            if (localStorage.getItem(uninstalledKey) === 'true') {
+                interval = REINSTALL_INTERVAL;
+            }
+            const previousVisits = Number(localStorage.getItem(visitKey) || 0);
+            visits = Number.isSafeInteger(previousVisits) && previousVisits >= 0
+                ? previousVisits + 1
+                : 1;
+            localStorage.setItem(visitKey, String(visits));
+        } catch (error) {
+            console.warn('Asvattha could not track install prompt visits:', error);
             return;
         }
 
-        if (instructionMode) {
-            markInstalled();
-            return;
+        if (visits % interval !== 0) return;
+
+        dialog = document.createElement('dialog');
+        dialog.className = 'pwa-install-dialog';
+        dialog.setAttribute('aria-labelledby', 'pwaInstallTitle');
+        dialog.innerHTML = [
+            '<div class="pwa-install-dialog__content">',
+            '<h2 id="pwaInstallTitle">Install Asvattha</h2>',
+            '<p id="pwaInstallDescription">Add Asvattha to your home screen for quick access.</p>',
+            '<div class="pwa-install-dialog__actions">',
+            '<button type="button" class="pwa-install-dialog__primary" data-install-action>Install</button>',
+            '<button type="button" class="pwa-install-dialog__secondary" data-dismiss-action>Not now</button>',
+            '</div>',
+            '</div>'
+        ].join('');
+        document.body.appendChild(dialog);
+
+        description = dialog.querySelector('#pwaInstallDescription');
+        installButton = dialog.querySelector('[data-install-action]');
+        dismissButton = dialog.querySelector('[data-dismiss-action]');
+
+        installButton.addEventListener('click', async function () {
+            if (deferredPrompt) {
+                const installEvent = deferredPrompt;
+                deferredPrompt = null;
+                try {
+                    await installEvent.prompt();
+                    const choice = await installEvent.userChoice;
+                    if (choice.outcome === 'accepted') {
+                        markInstalled();
+                    } else {
+                        closePrompt();
+                    }
+                } catch (error) {
+                    console.error('Asvattha could not open the browser install prompt:', error);
+                    instructionMode = true;
+                    updatePrompt();
+                }
+                return;
+            }
+
+            if (instructionMode) {
+                markInstalled();
+                return;
+            }
+            instructionMode = true;
+            updatePrompt();
+        });
+        dismissButton.addEventListener('click', closePrompt);
+        dialog.addEventListener('cancel', function () {
+            if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+        });
+
+        window.setTimeout(function () {
+            if (isInstalled || !dialog.isConnected) return;
+            returnFocus = document.activeElement;
+            if (typeof dialog.showModal === 'function') {
+                dialog.showModal();
+            } else {
+                dialog.setAttribute('open', '');
+            }
+            installButton.focus();
+        }, 500);
+    }
+
+    window.addEventListener('appinstalled', markInstalled);
+    window.addEventListener('storage', function (event) {
+        if (event.key === installedKey && event.newValue === 'true') markInstalled();
+    });
+
+    if (standalone) {
+        markInstalled();
+        // Running inside the installed app: if the API reports it, remember that it works here
+        checkInstalledRelatedApps().then(function (result) {
+            if (result === true) {
+                try { localStorage.setItem(verifiedKey, 'true'); } catch (error) { /* ignore */ }
+            }
+        });
+        return;
+    }
+    if (!phone) return;
+
+    window.addEventListener('beforeinstallprompt', function (event) {
+        event.preventDefault();
+        deferredPrompt = event;
+        // This event only fires when the app is NOT installed. If we thought it was, it was uninstalled.
+        try {
+            if (localStorage.getItem(installedKey) === 'true') {
+                markUninstalled(flowStarted ? 1 : 0);
+            }
+        } catch (error) {
+            console.warn('Asvattha could not check the installed-app state:', error);
         }
-        instructionMode = true;
         updatePrompt();
     });
-    dismissButton.addEventListener('click', closePrompt);
-    dialog.addEventListener('cancel', function () {
-        if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
-    });
 
-    window.setTimeout(function () {
-        if (isInstalled || !dialog.isConnected) return;
-        returnFocus = document.activeElement;
-        if (typeof dialog.showModal === 'function') {
-            dialog.showModal();
-        } else {
-            dialog.setAttribute('open', '');
+    checkInstalledRelatedApps().then(function (installed) {
+        try {
+            if (installed === true) {
+                // Installed (possibly without using our prompt): remember it and stay quiet
+                localStorage.setItem(verifiedKey, 'true');
+                markInstalled();
+                return;
+            }
+            if (installed === false
+                && localStorage.getItem(verifiedKey) === 'true'
+                && localStorage.getItem(installedKey) === 'true') {
+                // The API worked before and now reports nothing: the app was uninstalled.
+                // This visit has not been counted yet, so start at 0 and let it count as visit 1.
+                markUninstalled(0);
+            }
+        } catch (error) {
+            console.warn('Asvattha could not check installed related apps:', error);
         }
-        installButton.focus();
-    }, 500);
+        startPromptFlow();
+    });
 })();
 
 // EmailJS Contact Form Handling

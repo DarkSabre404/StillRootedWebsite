@@ -9,6 +9,13 @@
   "display": "standalone",
   "background_color": "#F7F5EF",
   "theme_color": "#243D32",
+  "prefer_related_applications": false,
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://YOUR-DOMAIN.com/manifest.webmanifest"
+    }
+  ],
   "icons": [
     {
       "src": "/images/pwa-icon-192.png",
