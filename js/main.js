@@ -23,14 +23,22 @@ function safeUrl(url) {
     });
 })();
 
-// Offer installation on every third mobile page visit.
-// If the app was installed and later uninstalled, offer it on every second visit instead.
+// Install and "open the app" prompts.
+//  - Not installed (mobile only): offer installation on every third visit,
+//    or every second visit if the app was installed and later uninstalled.
+//  - Installed (mobile and desktop): the site always opens in the browser. A prompt asks
+//    whether to open the installed app. The app is only launched if the user taps "Open App".
+//    This script never redirects automatically.
 (function initializeInstallPrompt() {
     const visitKey = 'asvatthaInstallVisits';
     const installedKey = 'asvatthaPwaInstalled';
     const uninstalledKey = 'asvatthaPwaUninstalled';
     // Set once getInstalledRelatedApps() has returned a result on this device, proving the API works
     const verifiedKey = 'asvatthaRelatedAppsVerified';
+    // sessionStorage: remembers the choice made in the "open app" prompt so it is not repeated on every page
+    const openChoiceKey = 'asvatthaOpenAppChoice';
+    // Must match "protocol_handlers" in manifest.webmanifest (desktop Chrome / Edge)
+    const PROTOCOL_LAUNCH_URL = 'web+stillrooted:open';
     const DEFAULT_INTERVAL = 3;
     const REINSTALL_INTERVAL = 2;
     const standalone = window.matchMedia('(display-mode: standalone)').matches
@@ -38,11 +46,15 @@ function safeUrl(url) {
     const phone = Boolean(navigator.userAgentData && navigator.userAgentData.mobile)
         || /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(navigator.userAgent)
         || window.matchMedia('(max-width: 767px) and (pointer: coarse)').matches;
+    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(navigator.userAgent);
     let deferredPrompt = null;
     let dialog = null;
     let description = null;
     let installButton = null;
     let dismissButton = null;
+    let openDialog = null;
     let isInstalled = false;
     let instructionMode = false;
     let returnFocus = null;
@@ -112,16 +124,164 @@ function safeUrl(url) {
         if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
     }
 
+    /* ---------- "Open the installed app?" prompt ---------- */
+
+    function rememberOpenChoice(value) {
+        try { sessionStorage.setItem(openChoiceKey, value); } catch (error) { /* ignore */ }
+    }
+
+    function closeOpenPrompt() {
+        if (!openDialog) return;
+        const el = openDialog;
+        openDialog = null;
+        if (el.isConnected) {
+            if (typeof el.close === 'function' && el.open) {
+                el.close();
+            }
+            el.remove();
+        }
+        if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+    }
+
+    // Only ever called from the "Open App" button, so the app is never opened automatically.
+    // Browsers have no API to launch an installed web app, so this uses the best mechanism per platform.
+    function launchInstalledApp(onResult) {
+        let left = false;
+        const markLeft = function () { left = true; };
+        window.addEventListener('pagehide', markLeft, { once: true });
+        window.addEventListener('blur', markLeft, { once: true });
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) left = true;
+        }, { once: true });
+
+        try {
+            if (isAndroid) {
+                // Android: ask the system to open this exact URL; the installed app's link handler can take it.
+                const scheme = location.protocol.replace(':', '');
+                window.location.href = 'intent://' + location.host + location.pathname + location.search +
+                    '#Intent;scheme=' + scheme + ';action=android.intent.action.VIEW;end';
+            } else {
+                // Desktop Chrome / Edge: the manifest registers web+stillrooted: for the installed app.
+                const link = document.createElement('a');
+                link.href = PROTOCOL_LAUNCH_URL;
+                link.style.display = 'none';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+            }
+        } catch (error) {
+            console.warn('Asvattha could not launch the installed app:', error);
+        }
+
+        // If this page is still in the foreground shortly after, the launch probably did not happen.
+        window.setTimeout(function () { onResult(left); }, 2000);
+    }
+
+    function offerOpenApp() {
+        // iOS Safari has no way to launch a home-screen app from a web page, so don't offer something that can't work.
+        if (isIOS || openDialog) return;
+        try {
+            if (sessionStorage.getItem(openChoiceKey)) return;
+        } catch (error) {
+            return; // Without sessionStorage the prompt would repeat on every page
+        }
+        if (!document.body) {
+            document.addEventListener('DOMContentLoaded', offerOpenApp, { once: true });
+            return;
+        }
+
+        const el = document.createElement('dialog');
+        openDialog = el;
+        // Reuses the install dialog's classes so it matches the rest of the site.
+        el.className = 'pwa-install-dialog pwa-open-dialog';
+        el.setAttribute('aria-labelledby', 'pwaOpenTitle');
+        el.setAttribute('aria-describedby', 'pwaOpenDescription');
+        el.innerHTML = [
+            '<div class="pwa-install-dialog__content">',
+            '<h2 id="pwaOpenTitle">Welcome back to StillRooted!</h2>',
+            '<div id="pwaOpenDescription">',
+            '<p>It looks like you already have the StillRooted app installed on your device.</p>',
+            '<p data-open-question>Would you like to continue using the app or stay on the website?</p>',
+            '</div>',
+            '<div class="pwa-install-dialog__actions">',
+            '<button type="button" class="pwa-install-dialog__primary" data-open-action>Open App</button>',
+            '<button type="button" class="pwa-install-dialog__secondary" data-stay-action>Continue on Website</button>',
+            '</div>',
+            '</div>'
+        ].join('');
+        document.body.appendChild(el);
+
+        const openButton = el.querySelector('[data-open-action]');
+        const stayButton = el.querySelector('[data-stay-action]');
+        const question = el.querySelector('[data-open-question]');
+
+        openButton.addEventListener('click', function () {
+            openButton.disabled = true;
+            openButton.textContent = 'Opening...';
+            rememberOpenChoice('app');
+            launchInstalledApp(function (launched) {
+                if (openDialog !== el) return;
+                if (launched) {
+                    closeOpenPrompt();
+                    return;
+                }
+                openButton.disabled = false;
+                openButton.textContent = 'Try Again';
+                question.textContent = isAndroid
+                    ? 'We couldn’t open the app automatically. You can open StillRooted from your home screen or app list, or keep browsing here.'
+                    : 'We couldn’t open the app automatically. Look for the “Open in app” icon in the address bar, open StillRooted from your apps, or keep browsing here.';
+            });
+        });
+        stayButton.addEventListener('click', function () {
+            rememberOpenChoice('website');
+            closeOpenPrompt();
+        });
+        // Escape counts as "Continue on Website"
+        el.addEventListener('cancel', function () {
+            rememberOpenChoice('website');
+            closeOpenPrompt();
+        });
+
+        window.setTimeout(function () {
+            if (openDialog !== el || !el.isConnected) return;
+            // The app may have been uninstalled since the check; the flag is cleared in that case.
+            try {
+                if (localStorage.getItem(installedKey) !== 'true') { closeOpenPrompt(); return; }
+            } catch (error) { /* ignore */ }
+            returnFocus = document.activeElement;
+            if (typeof el.showModal === 'function') {
+                el.showModal();
+            } else {
+                el.setAttribute('open', '');
+            }
+            openButton.focus();
+        }, 500);
+    }
+
+    /* ---------- Install prompt flow ---------- */
+
     function startPromptFlow() {
         flowStarted = true;
+
+        let installedNow = false;
+        try {
+            installedNow = localStorage.getItem(installedKey) === 'true';
+        } catch (error) {
+            console.warn('Asvattha could not read the installed-app state:', error);
+        }
+        if (installedNow) {
+            // Already installed: never redirect, just offer to open the app
+            isInstalled = true;
+            offerOpenApp();
+            return;
+        }
+
+        // Install nudges are mobile-only
+        if (!phone) return;
 
         let visits;
         let interval = DEFAULT_INTERVAL;
         try {
-            if (localStorage.getItem(installedKey) === 'true') {
-                isInstalled = true;
-                return;
-            }
             if (localStorage.getItem(uninstalledKey) === 'true') {
                 interval = REINSTALL_INTERVAL;
             }
@@ -206,8 +366,9 @@ function safeUrl(url) {
     });
 
     if (standalone) {
+        // Already running inside the installed app: no prompts at all
         markInstalled();
-        // Running inside the installed app: if the API reports it, remember that it works here
+        // If the API reports it, remember that it works here
         checkInstalledRelatedApps().then(function (result) {
             if (result === true) {
                 try { localStorage.setItem(verifiedKey, 'true'); } catch (error) { /* ignore */ }
@@ -215,15 +376,18 @@ function safeUrl(url) {
         });
         return;
     }
-    if (!phone) return;
 
     window.addEventListener('beforeinstallprompt', function (event) {
-        event.preventDefault();
-        deferredPrompt = event;
+        // Only hold the event back on phones, where we show our own install dialog
+        if (phone) {
+            event.preventDefault();
+            deferredPrompt = event;
+        }
         // This event only fires when the app is NOT installed. If we thought it was, it was uninstalled.
         try {
             if (localStorage.getItem(installedKey) === 'true') {
                 markUninstalled(flowStarted ? 1 : 0);
+                closeOpenPrompt();
             }
         } catch (error) {
             console.warn('Asvattha could not check the installed-app state:', error);
@@ -234,12 +398,10 @@ function safeUrl(url) {
     checkInstalledRelatedApps().then(function (installed) {
         try {
             if (installed === true) {
-                // Installed (possibly without using our prompt): remember it and stay quiet
+                // Installed (possibly without using our prompt): remember it
                 localStorage.setItem(verifiedKey, 'true');
                 markInstalled();
-                return;
-            }
-            if (installed === false
+            } else if (installed === false
                 && localStorage.getItem(verifiedKey) === 'true'
                 && localStorage.getItem(installedKey) === 'true') {
                 // The API worked before and now reports nothing: the app was uninstalled.

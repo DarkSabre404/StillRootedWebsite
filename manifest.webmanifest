@@ -13,7 +13,7 @@
   "related_applications": [
     {
       "platform": "webapp",
-      "url": "https://YOUR-DOMAIN.com/manifest.webmanifest"
+      "url": "https://stillrooted.pages.dev/manifest.webmanifest"
     }
   ],
   "icons": [
@@ -29,5 +29,9 @@
       "type": "image/png",
       "purpose": "any"
     }
+  ],
+  "handle_links": "not_preferred",
+  "protocol_handlers": [
+      {"protocol": "web+stillrooted", "url": "/?source=protocol&uri=%s" }
   ]
 }
